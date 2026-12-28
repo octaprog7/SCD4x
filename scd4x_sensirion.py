@@ -17,6 +17,38 @@ _str_H = "H"
 _CRC8_POLYNOMIAL = const(0x31)               # Полином
 _CRC8_INIT = const(0xFF)                     # Начальное значение CRC
 
+# коды команды
+_CMD_SAVE_CONFIG = const(0x3615)
+_CMD_GET_ID = const(0x3682)
+_CMD_SOFT_RESET = const(0x3632)
+_CMD_EXEC_SELF_TEST = const(0x3639)
+_CMD_REINIT = const(0x3646)
+_CMD_SET_TEMP_OFFS = const(0x241D)
+_CMD_GET_TEMP_OFFS = const(0x2318)
+_CMD_SET_ALTITUDE = const(0x2427)
+_CMD_GET_ALTITUDE = const(0x2322)
+_CMD_SET_AMB_PRESS = const(0xE000)
+_CMD_FORCE_RECALIBRATION = const(0x362F)
+_CMD_IS_AUTO_CALIBRATION = const(0x2313)
+_CMD_SET_AUTO_CALIBRATION = const(0x2416)
+_CMD_START_LP_PERIODIC_MEAS = const(0x21AC)
+_CMD_START_PERIODIC_MEAS = const(0x21B1)
+_CMD_STOP_PERIODIC_MEAS = const(0x3F86)
+_CMD_READ_MEAS = const(0xEC05)
+_CMD_GET_DATA_READY_STATUS = const(0xE4B8)
+_CMD_WAKE_UP = const(0x36F6)
+_CMD_POWER_DOWN = const(0x36E0)
+_CMD_MEAS_SINGLE_SHOT_RHT_ONLY = const(0x2196)
+_CMD_MEAS_SINGLE_SHOT = const(0x219D)
+#
+_TEMP_OFFSET = const(-45)  # Смещение температурной шкалы [°C]
+_TEMP_SCALE = 175 / (1 << 16)  # Коэффициент масштабирования: 175 / 65536 ≈ 0.002670288
+_TEMP_SCALE_RECIPROCAL = (1 << 16) / 175  # Коэффициент масштабирования: 65536 / 175
+_RH_SCALE = 100 / (1 << 16)  # Коэффициент масштабирования: 100 / 65536 ≈ 0.001525879
+# размеры буферов
+_BUF_SIZE_CMD = 3  # состояние, настройки
+_BUF_SIZE_DATA = 9  # данные измерений
+
 def _calc_crc(sequence) -> int:
     """Обертка для короткого вызова."""
     return crc8(sequence, polynomial=_CRC8_POLYNOMIAL, init_value=_CRC8_INIT)
@@ -36,37 +68,6 @@ def _to_bytes(value: int, length: int, signed: bool = False) -> bytes:
 
 class SCD4xSensirion(IBaseSensorEx, Iterator):
     """Class for work with Sensirion SCD4x sensor"""
-    # код команды
-    CMD_SAVE_CONFIG = const(0x3615)
-    CMD_GET_ID = const(0x3682)
-    CMD_SOFT_RESET = const(0x3632)
-    CMD_EXEC_SELF_TEST = const(0x3639)
-    CMD_REINIT = const(0x3646)
-    CMD_SET_TEMP_OFFS = const(0x241D)
-    CMD_GET_TEMP_OFFS = const(0x2318)
-    CMD_SET_ALTITUDE = const(0x2427)
-    CMD_GET_ALTITUDE = const(0x2322)
-    CMD_SET_AMB_PRESS = const(0xE000)
-    CMD_FORCE_RECALIBRATION = const(0x362F)
-    CMD_IS_AUTO_CALIBRATION = const(0x2313)
-    CMD_SET_AUTO_CALIBRATION = const(0x2416)
-    CMD_START_LP_PERIODIC_MEAS = const(0x21AC)
-    CMD_START_PERIODIC_MEAS = const(0x21B1)
-    CMD_STOP_PERIODIC_MEAS = const(0x3F86)
-    CMD_READ_MEAS = const(0xEC05)
-    CMD_GET_DATA_READY_STATUS = const(0xE4B8)
-    CMD_WAKE_UP = const(0x36F6)
-    CMD_POWER_DOWN = const(0x36E0)
-    CMD_MEAS_SINGLE_SHOT_RHT_ONLY = const(0x2196)
-    CMD_MEAS_SINGLE_SHOT = const(0x219D)
-    #
-    TEMP_OFFSET = const(-45)       # Смещение температурной шкалы [°C]
-    TEMP_SCALE = 175 / (1 << 16)   # Коэффициент масштабирования: 175 / 65536 ≈ 0.002670288
-    TEMP_SCALE_RECIPROCAL = (1 << 16) / 175  # Коэффициент масштабирования: 65536 / 175
-    RH_SCALE = 100 / (1 << 16)     # Коэффициент масштабирования: 100 / 65536 ≈ 0.001525879
-    # размеры буферов
-    BUF_SIZE_CMD = 3    # состояние, настройки
-    BUF_SIZE_DATA = 9   # данные измерений
 
     def __init__(self, adapter: bus_service.BusAdapter, address=0x62,
                  this_is_scd41: bool = True, check_crc: bool = True):
