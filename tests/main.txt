@@ -3,6 +3,8 @@ Set my place M.A.S.L. to 160 meter
 Get M.A.S.L. from sensor: 160 meter
 Measurement data missing!
 The automatic self-calibration is OFF!
+Sensor variant: 1
+asc initial period: 44 hours; asc standard period: 156 hours
 conversion cycle time [ms]: 5000
 Periodic measurement started
 measured_values_scd4x(CO2=829, T=26.93756, RH=31.76575)
