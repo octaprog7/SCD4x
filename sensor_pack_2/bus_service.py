@@ -3,16 +3,20 @@
 # Copyright (c) 2022 Roman Shevchik   goctaprog@gmail.com
 """MicroPython модуль для работы с шинами ввода/вывода"""
 
-import math
 from machine import I2C, SPI, Pin
-
 
 def mpy_bl(value: int) -> int:
     """Возвращает место, занимаемое значением value в битах.
     Аналог int.bit_length(), которая есть в Python, но отсутствует в MicroPython!"""
-    if 0 == value:
+    if value == 0:
         return 0
-    return 1 + int(math.log2(abs(value)))
+    length = 0
+    # Для отрицательных чисел беру модуль, как в CPython
+    value = abs(value)
+    while value > 0:
+        value >>= 1
+        length += 1
+    return length
 
 
 class BusAdapter:

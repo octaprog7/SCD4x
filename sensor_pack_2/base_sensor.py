@@ -116,7 +116,7 @@ class Device:
 
     def __init__(self, adapter: bus_service.BusAdapter, address: int | Pin, big_byte_order: bool):
         """Базовый класс Устройство.
-        Если big_byte_order равен True -> порядок байтов в регистрах устройства «big»
+        Если big_byte_order равен True -> порядок байтов в регистрах устройства "big"
         (Порядок от старшего к младшему), в противном случае порядок байтов в регистрах "little"
         (Порядок от младшего к старшему)
         address - адрес устройства на шине.
