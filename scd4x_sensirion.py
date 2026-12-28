@@ -20,7 +20,7 @@ _CRC8_INIT = const(0xFF)                     # Начальное значени
 # коды команды
 _CMD_SAVE_CONFIG = const(0x3615)
 _CMD_GET_ID = const(0x3682)
-_CMD_SOFT_RESET = const(0x3632)
+_CMD_PERFORM_FACTORY_RESET = const(0x3632)
 _CMD_EXEC_SELF_TEST = const(0x3639)
 _CMD_REINIT = const(0x3646)
 _CMD_SET_TEMP_OFFS = const(0x241D)
@@ -41,6 +41,11 @@ _CMD_POWER_DOWN = const(0x36E0)
 _CMD_MEAS_SINGLE_SHOT_RHT_ONLY = const(0x2196)
 _CMD_MEAS_SINGLE_SHOT = const(0x219D)
 _CMD_GET_SENSOR_VARIANT = const(0x202F)
+# новые команды, могут пригодиться
+_CMD_SET_ASC_INITIAL_PERIOD = const(0x2445)
+_CMD_GET_ASC_INITIAL_PERIOD = const(0x2340)
+_CMD_SET_ASC_STANDARD_PERIOD = const(0x244E)
+_CMD_GET_ASC_STANDARD_PERIOD = const(0x234B)
 #
 _TEMP_OFFSET = const(-45)  # Смещение температурной шкалы [°C]
 _TEMP_SCALE = 175 / (1 << 16)  # Коэффициент масштабирования: 175 / 65536 ≈ 0.002670288
@@ -70,8 +75,7 @@ def _to_bytes(value: int, length: int, signed: bool = False) -> bytes:
 class SCD4xSensirion(IBaseSensorEx, Iterator):
     """Class for work with Sensirion SCD4x sensor"""
 
-    def __init__(self, adapter: bus_service.BusAdapter, address=0x62,
-                 this_is_scd41: bool = True, check_crc: bool = True):
+    def __init__(self, adapter: bus_service.BusAdapter, address=0x62, check_crc: bool = True):
         """Если check_crc Истина, то каждый, принятый от датчика пакет данных, проверяется на правильность путем
         расчета контрольной суммы.
         Если this_is_scd41 == True, то будут доступны методы для SCD41, иначе будут доступны методы ОБЩИЕ для SCD40/41!"""
@@ -85,9 +89,22 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
         self._single_shot_mode = False
         self._continuous_mode = False
         self._rht_only = False
-        self._isSCD41 = this_is_scd41
+        # self._isSCD41 = this_is_scd41
         # сохраняю, чтобы не вызывать 125 раз
         self.byte_order = self._connection._get_byteorder_as_str()
+        # хранит результат выполнения метода get_variant()
+        self._variant : int | None = None
+        # Процедура для получения 'варианта' датчика на шине
+        # 1. Пробуждение
+        self._send_command(_CMD_WAKE_UP, None, 30, ignore_nack=True)
+        # 2. Остановка периодических измерений
+        self._send_command(_CMD_STOP_PERIODIC_MEAS, None, 500, ignore_nack=True)
+        # 3. Программный сброс
+        self.reinit()
+        # 4. Получаю вариант датчика (0: SCD40, 1: SCD41, 5: SCD43)
+        self._variant = self.get_variant()
+        # флаг поддержки режимов Single Shot и Power Down (SCD41/SCD43)
+        self._isSCD41 = 0 != self._variant
 
     def _get_local_buf(self, bytes_for_read: int) -> None | bytearray:
         """возвращает локальный буфер для операции чтения"""
@@ -102,7 +119,8 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
     def _send_command(self, cmd: int, value: bytes | None,
                       wait_time: int = 0, bytes_for_read: int = 0,
                       crc_index: range | tuple[int, ...] = None,
-                      value_index: tuple[range, ...] = None) -> bytes | None:
+                      value_index: tuple[range, ...] = None,
+                      ignore_nack: bool = False) -> bytes | None:
         """Передает команду датчику по шине.
         cmd - код команды.
         value - последовательность, передаваемая после кода команды.
@@ -119,7 +137,11 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
             raw_out += value    # добавляю value и его crc
             raw_out += _to_bytes(_calc_crc(value), length=1)     # crc считается только для данных!
         # выдача на шину
-        _conn.write(raw_out)
+        try:
+            _conn.write(raw_out)
+        except OSError:
+            if not ignore_nack:
+                raise
         if wait_time:
             time.sleep_ms(wait_time)   # ожидание
         if not bytes_for_read:
@@ -153,17 +175,20 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
         # создатели датчика 'обрадовали'. вместо подсчета одного байта CRC на 6 байт (3 двухбайтных слова)
         # они считают CRC для каждого из 3-х двухбайтных слов!
         cmd = _CMD_GET_ID
-        b = self._send_command(cmd, None, 0, bytes_for_read=9,
+        b = self._send_command(cmd, None, 1, bytes_for_read=9,
                                crc_index=range(2, 9, 3), value_index=(range(2), range(3, 5), range(6, 8)))
         _gen = ((b[i] << 8) | b[i+1] for i in range(0, 9, 3))
         return serial_number_scd4x(word_0=next(_gen), word_1=next(_gen), word_2=next(_gen))
 
     def soft_reset(self):
-        """Я сознательно не стал использовать команду perfom_factory_reset, чтобы было невозможно испортить датчик
-        программным путем, так-как количество циклов записи во внутреннюю FLASH память датчика ограничено!
-        09.09.2024. Добавил. Под вашу ответственность!"""
-        cmd = _CMD_SOFT_RESET
-        self._send_command(cmd, None, 1200)
+        """Псевдоним для reinit()."""
+        self.reinit()
+
+    def perform_factory_reset(self):
+        """Сбрасывает все пользовательские настройки в EEPROM к заводским и стирает историю алгоритмов калибровки (ASC/FRC).
+        Внимание: количество циклов перезаписи внутренней EEPROM датчика ограничено (минимум 2000 циклов).
+        Используйте только при крайней необходимости! Время выполнения: 1200 мс!"""
+        self._send_command(_CMD_PERFORM_FACTORY_RESET, None, 1200)
 
     def exec_self_test(self) -> bool:
         """Этот метод можно использовать в качестве конечного теста для проверки работоспособности датчика и
@@ -180,7 +205,7 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
         Перед отправкой команды reinit необходимо выполнить метод stop_measurement. Если команда reinit не вызывает
         желаемой повторной инициализации, к SCD4x следует применить цикл включения и выключения питания."""
         cmd = _CMD_REINIT
-        self._send_command(cmd, None, 20)
+        self._send_command(cmd, None, 30)
 
     # On-chip output signal compensation
     def set_temperature_offset(self, offset: float):    # вызов нужно делать только в IDLE режиме датчика!
@@ -232,22 +257,25 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
 
     # Field calibration
     def force_recalibration(self, target_co2_concentration: int) -> int:
-        """Прочитайте раздел «3.7.1 Выполнение_принудительной_перекалибровки». целевая_концентрация_CO2 [ppm CO2]"""
+        """Прочитайте раздел '3.7.1 Выполнение_принудительной_перекалибровки'. целевая_концентрация_CO2 [ppm CO2]"""
         base_sensor.check_value(target_co2_concentration, range(2**16),
                                 f"Invalid target CO2 concentration: {target_co2_concentration} ppm")
         cmd = _CMD_FORCE_RECALIBRATION
         target_raw = _to_bytes(target_co2_concentration, 2)
         b = self._send_command(cmd, target_raw, 400, 3, crc_index=range(2, 3), value_index=(range(2),))
-        return self._connection.unpack(_str_h, b)[0]
+        raw_val = self._connection.unpack(_str_H, b)[0]
+        if 0xFFFF == raw_val:
+            raise RuntimeError("Forced recalibration (FRC) failed!")
+        return raw_val - 0x8000
 
     def is_auto_calibration(self) -> bool:
-        """Пожалуйста, прочтите «3.7.3 get_automatic_self_calibration_enabled»"""
+        """Пожалуйста, прочтите '3.7.3 get_automatic_self_calibration_enabled'"""
         cmd = _CMD_IS_AUTO_CALIBRATION
         b = self._send_command(cmd, None, 1, 3, crc_index=range(2, 3), value_index=(range(2),))
         return 0 != self._connection.unpack(_str_H, b)[0]
 
     def set_auto_calibration(self, value: bool):
-        """Пожалуйста, прочтите «3.7.2 set_automatic_self_calibration_enabled»"""
+        """Пожалуйста, прочтите '3.7.2 set_automatic_self_calibration_enabled'"""
         cmd = _CMD_SET_AUTO_CALIBRATION
         value_raw = _to_bytes(int(value), length=2)
         self._send_command(cmd, value_raw, wait_time=1)
@@ -307,12 +335,12 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
 
     # SCD41 only
     def set_power(self, value: bool):
-        """Пожалуйста, прочтите «3.10.3 выключение питания» и «3.10.4 пробуждение»"""
+        """Пожалуйста, прочтите '3.10.3 выключение питания' и '3.10.4                                                                                                                                                                                                                                                                    пробуждение'"""
         if not self._isSCD41:
             return
         cmd = _CMD_WAKE_UP if value else _CMD_POWER_DOWN
-        wt = 20 if value else 1
-        self._send_command(cmd, None, wt)
+        wt = 30 if value else 1
+        self._send_command(cmd, None, wt, ignore_nack=value)
 
     def _single_shot_meas(self, rht_only: bool = False):
         """Только для SCD41. Однократное измерение!
@@ -341,6 +369,48 @@ class SCD4xSensirion(IBaseSensorEx, Iterator):
         b = self._send_command(cmd, None, 1, 3, crc_index=range(2, 3), value_index=(range(2),))
         variant = (self._connection.unpack(fmt_char=_str_H, source=b)[0]) >> 12
         return variant
+
+
+    def set_asc_initial_period(self, hours: int) -> None:
+        """Для SCD41/SCD43. Вызывать в режиме IDLE!
+        Устанавливает начальный период до первой коррекции автокалибровки(ASC) [часы] (по умолчанию 44 часа).
+        Значение должно быть кратно 4 (0 - немедленная коррекция). Для сохранения в EEPROM вызовите save_config()."""
+        if not self._isSCD41:
+            return
+        if hours < 0 or (hours % 4) != 0:
+            raise ValueError(f"ASC initial period must be a multiple of 4 hours, got: {hours}")
+        raw_val = _to_bytes(hours, 2)
+        self._send_command(_CMD_SET_ASC_INITIAL_PERIOD, raw_val, wait_time=1)
+
+    def get_asc_initial_period(self) -> int | None:
+        """Для SCD41/SCD43! Вызывать в режиме IDLE!
+        Возвращает начальный период коррекции автокалибровки(ASC) [часы]."""
+        if not self._isSCD41:
+            return None
+        b = self._send_command(_CMD_GET_ASC_INITIAL_PERIOD, None, wait_time=1,
+                               bytes_for_read=3, crc_index=range(2, 3), value_index=(range(2),))
+        return self._connection.unpack(_str_H, b)[0]
+
+    def set_asc_standard_period(self, hours: int) -> None:
+        """Для SCD41/SCD43! Вызывать в режиме IDLE!
+        Устанавливает период между коррекциями автокалибровки(ASC) [часы] (по умолчанию 156 часов).
+        Значение должно быть кратно 4. Для сохранения в EEPROM вызовите save_config()."""
+        if not self._isSCD41:
+            return
+        if hours <= 0 or (hours % 4) != 0:
+            raise ValueError(f"ASC standard period must be a positive multiple of 4 hours, got: {hours}")
+        raw_val = _to_bytes(hours, 2)
+        self._send_command(_CMD_SET_ASC_STANDARD_PERIOD, raw_val, wait_time=1)
+
+    def get_asc_standard_period(self) -> int | None:
+        """Для SCD41/SCD43! Вызывать в режиме IDLE!
+        Возвращает период коррекции автокалибровки(ASC) [часы]."""
+        if not self._isSCD41:
+            return None
+        b = self._send_command(_CMD_GET_ASC_STANDARD_PERIOD, None, wait_time=1,
+                               bytes_for_read=3, crc_index=range(2, 3), value_index=(range(2),))
+        return self._connection.unpack(_str_H, b)[0]
+
 
     def is_single_shot_mode(self) -> bool:
         """Возвращает Истина, если установлен режим однократных измерений."""

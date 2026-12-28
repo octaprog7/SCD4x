@@ -52,6 +52,13 @@ if __name__ == '__main__':
     else:
         print("The automatic self-calibration is OFF!")
 
+    variant = sen.get_variant()
+    print(f"Sensor variant: {variant}")
+    # asc periods
+    aip = sen.get_asc_initial_period()
+    asp = sen.get_asc_standard_period()
+    print(f"asc initial period: {aip} hours; asc standard period: {asp} hours")
+
     sen.start_measurement(start=True, single_shot=False)      # periodic start
     wt = sen.get_conversion_cycle_time()
     print(f"conversion cycle time [ms]: {wt}")
